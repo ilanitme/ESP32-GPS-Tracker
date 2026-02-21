@@ -1,0 +1,78 @@
+Netlist
+
+Exported from GPS Tracker v7.sch at 2/20/2026 8:33 PM
+
+EAGLE Version 9.7.0 Copyright (c) 1988-2025 Autodesk, Inc.
+
+Net            Part     Pad      Pin        Sheet
+
+3.3            GPS      1        1          1
+               LCD      2        2          1
+               LORA     2        2          1
+               OLED     1        1          1
+               U$1      3.3V     3.3V       1
+
+5V             U$1      5V       5V         1
+               U$5      OUT+     OUT+       1
+
+AUX            LORA     3        3          1
+
+B+             BAT      1        1          1
+               CHARGER  B+       B+         1
+
+B-             BAT      2        2          1
+               CHARGER  B-       B-         1
+
+GND            GPS      4        4          1
+               LCD      1        1          1
+               LORA     1        1          1
+               OLED     2        2          1
+               U$1      GND      GND        1
+               U$5      OUT-     OUT-       1
+
+LCD-BL         LCD      8        8          1
+               U$1      IO0      IO0        1
+
+LCD-CS/SCL     LCD      7        7          1
+               OLED     3        3          1
+               U$1      IO6      IO6        1
+
+LCD-DC/SDA     LCD      6        6          1
+               OLED     4        4          1
+               U$1      IO5      IO5        1
+
+LCD-RST/LED    LCD      5        5          1
+               U$1      IO4      IO4        1
+
+LCD-SCL/GPS-TX GPS      3        3          1
+               LCD      3        3          1
+               U$1      IO10     IO10       1
+
+LCD-SDA/GPS-RX GPS      2        2          1
+               LCD      4        4          1
+               U$1      IO7      IO7        1
+
+LORA-M0        LORA     7        7          1
+               U$1      IO3      IO3        1
+
+LORA-M1        LORA     6        6          1
+               U$1      IO1      IO1        1
+
+LORA-RX        LORA     5        5          1
+               U$1      TX       TX         1
+
+LORA-TX        LORA     4        4          1
+               U$1      RX       RX         1
+
+N$3            U$1      IO2      IO2        1
+
+N$9            U$1      IO8      IO8        1
+
+N$10           U$1      IO9      IO9        1
+
+STEP+          CHARGER  OUT+     OUT+       1
+               U$5      IN+      IN+        1
+
+STEP-          CHARGER  OUT-     OUT-       1
+               U$5      IN-      IN-        1
+
