@@ -14,13 +14,13 @@
 #define LORA_M0_PIN 3  // U.IO3 <--> LORA.M0
 #define LORA_M1_PIN 1  // U.IO1 <--> LORA.M1
 #define LORA_AUX_PIN 2 // U.IO2 <--> LORA.AUX
-HardwareSerial loraSerial(1);
+HardwareSerial loraSerial(0); // Use UART0 (Shared with Debug/USB)
 
 // GPS Module (BN-180)
 // Netlist U <--> GPS
 #define GPS_RX_PIN 10 // U.IO10 <--> GPS.TX
 #define GPS_TX_PIN 7  // U.IO7  <--> GPS.RX
-HardwareSerial gpsSerial(0);
+HardwareSerial gpsSerial(1); // Use UART1 (Dedicated for GPS)
 TinyGPSPlus gps;
 
 // OLED Display (SH1106)
@@ -82,8 +82,8 @@ void setup() {
   display.display();
   delay(1000); // Allow LoRa module to stabilize
 
-  // GPS DISABLED FOR PING-PONG TEST
-  // gpsSerial.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
+  // Initialize GPS on UART1
+  gpsSerial.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
 }
 
 String lastAck = "None";
@@ -102,14 +102,37 @@ void loop() {
     }
   }
 
-  // 2. Send SIMULATED data via LoRa every 2 seconds
+  // 2. Read data from GPS
+  while (gpsSerial.available() > 0) {
+    char c = gpsSerial.read();
+    gps.encode(c);
+  }
+
+  // 3. Send data via LoRa every 2 seconds
   static unsigned long lastSend = 0;
   if (millis() - lastSend > 2000) {
     lastSend = millis();
 
-    // SIMULATED GPS DATA (Tel Aviv area)
-    // Format: LIVE,lat,lng,time
-    String msg = "LIVE,32.085300,34.781800,12:00";
+    String msg = "";
+    
+    // Check if we have a valid location fix
+    if (gps.location.isValid()) {
+      msg += "LIVE,";
+      msg += String(gps.location.lat(), 6) + ",";
+      msg += String(gps.location.lng(), 6) + ",";
+      
+      String hour = (gps.time.hour() < 10) ? "0" + String(gps.time.hour()) : String(gps.time.hour());
+      String minute = (gps.time.minute() < 10) ? "0" + String(gps.time.minute()) : String(gps.time.minute());
+      msg += hour + ":" + minute;
+      
+    } else {
+      // No fix yet
+      msg = "WAITING,0.0,0.0,";
+      msg += "Sats:" + String(gps.satellites.value());
+    }
+    
+    // Debug: If GPS is not connected, fallback to simulation for testing
+    if (gps.charsProcessed() < 10) msg = "LIVE,32.085300,34.781800,SIMULATED";
     
     // Blink LED
     digitalWrite(LED_PIN, HIGH); delay(50); digitalWrite(LED_PIN, LOW);
@@ -117,8 +140,14 @@ void loop() {
     // Update OLED
     display.clear();
     display.setTextAlignment(TEXT_ALIGN_LEFT);
-    display.drawString(0, 0, "TEST MODE");
-    display.drawString(0, 15, "Sending: LIVE...");
+    display.drawString(0, 0, "TX Status:");
+    
+    if (gps.location.isValid()) {
+        display.drawString(0, 15, "GPS: Fix (" + String(gps.satellites.value()) + ")");
+    } else {
+        display.drawString(0, 15, "GPS: Search (" + String(gps.satellites.value()) + ")");
+    }
+    
     display.drawString(0, 30, "ACK: " + lastAck);
     display.display();
 

@@ -3,6 +3,7 @@
 #include <Adafruit_ST7789.h>
 #include <HardwareSerial.h>
 #include <qrcode.h>
+#include <WiFi.h>
 
 // --- Pin Definitions from Netlist ---
 
@@ -37,6 +38,10 @@ String lng = "0.0";
 String gpsTime = "--:--";
 unsigned long lastPacketTime = 0;
 
+// WiFi Credentials
+const char* ssid     = "YOUR_SSID";
+const char* password = "YOUR_PASSWORD";
+
 // Helper to parse CSV data
 String getValue(String data, char separator, int index) {
     int found = 0;
@@ -60,6 +65,19 @@ void setup() {
   Serial.begin(115200);
   while(!Serial); // Wait for Serial monitor to connect
   Serial.println("--- Booting Receiver ---");
+
+  // --- WiFi Init ---
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
+  int wifiTimeout = 0;
+  while (WiFi.status() != WL_CONNECTED && wifiTimeout < 20) { // Wait up to 10s
+      delay(500);
+      Serial.print(".");
+      wifiTimeout++;
+  }
+  Serial.println();
+  if (WiFi.status() == WL_CONNECTED) Serial.println("WiFi Connected: " + WiFi.localIP().toString());
+  else Serial.println("WiFi Connection Failed - Running Offline");
 
   // --- Configure LoRa Mode Pins ---
   // 2. Initialize Screen Object dynamically
