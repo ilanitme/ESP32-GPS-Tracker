@@ -39,8 +39,14 @@ String gpsTime = "--:--";
 unsigned long lastPacketTime = 0;
 
 // WiFi Credentials
-const char* ssid     = "YOUR_SSID";
-const char* password = "YOUR_PASSWORD";
+const char* ssid     = "OuziMesh";
+const char* password = "trombone311005";
+const char* ap_ssid  = "GPS_Tracker_RX";
+const char* ap_pass  = "12345678";
+
+// Network Status Globals
+String netStatus = "Net: Connecting...";
+String netIP = "";
 
 // Helper to parse CSV data
 String getValue(String data, char separator, int index) {
@@ -76,8 +82,19 @@ void setup() {
       wifiTimeout++;
   }
   Serial.println();
-  if (WiFi.status() == WL_CONNECTED) Serial.println("WiFi Connected: " + WiFi.localIP().toString());
-  else Serial.println("WiFi Connection Failed - Running Offline");
+  if (WiFi.status() == WL_CONNECTED) {
+      Serial.println("WiFi Connected: " + WiFi.localIP().toString());
+      netStatus = "WiFi: " + String(ssid);
+      netIP = WiFi.localIP().toString();
+  } else {
+      Serial.println("WiFi Connection Failed - Starting Access Point");
+      WiFi.disconnect(); // Stop trying to connect
+      WiFi.mode(WIFI_AP); // Switch to Access Point mode
+      WiFi.softAP(ap_ssid, ap_pass);
+      Serial.println("AP Started: " + String(ap_ssid) + " IP: " + WiFi.softAPIP().toString());
+      netStatus = "AP: " + String(ap_ssid);
+      netIP = WiFi.softAPIP().toString();
+  }
 
   // --- Configure LoRa Mode Pins ---
   // 2. Initialize Screen Object dynamically
@@ -142,6 +159,13 @@ void setup() {
   tft->setTextColor(ST77XX_CYAN);
   tft->setTextSize(2);
   tft->println("Waiting for Signal...");
+  
+  // Show Network Info immediately
+  tft->setTextSize(1);
+  tft->setTextColor(ST77XX_WHITE);
+  tft->setCursor(0, 200); // Bottom of screen
+  tft->println(netStatus);
+  tft->println(netIP);
   lastPacketTime = millis();
 }
 
@@ -265,6 +289,14 @@ void updateScreen() {
   if (gpsStatus.startsWith("LIVE")) tft->setTextColor(ST77XX_GREEN, ST77XX_BLACK);
   else tft->setTextColor(ST77XX_RED, ST77XX_BLACK);
   tft->println(gpsStatus + "    "); // Spaces to clear leftovers
+
+  // Draw Network Info (Top Right)
+  tft->setTextSize(1);
+  tft->setTextColor(ST77XX_WHITE, ST77XX_BLACK);
+  tft->setCursor(200, 0);
+  tft->println(netStatus);
+  tft->setCursor(200, 10);
+  tft->println(netIP);
   
   if (isLive) {
     tft->setTextColor(ST77XX_GREEN, ST77XX_BLACK);
