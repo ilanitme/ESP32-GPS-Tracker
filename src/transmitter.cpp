@@ -9,8 +9,8 @@
 // LoRa Module (EBYTE E220)
 // Netlist U <--> LORA
 // IMPORTANT: Pins changed to avoid conflict with USB Serial on ESP32-C3
-#define LORA_RX_PIN 21  // U.RX <--> LORA.TX
-#define LORA_TX_PIN 20  // U.TX <--> LORA.RX
+#define LORA_RX_PIN 20  // U.RX <--> LORA.TX
+#define LORA_TX_PIN 21  // U.TX <--> LORA.RX
 #define LORA_M0_PIN 3  // U.IO3 <--> LORA.M0
 #define LORA_M1_PIN 1  // U.IO1 <--> LORA.M1
 #define LORA_AUX_PIN 2 // U.IO2 <--> LORA.AUX
@@ -45,16 +45,20 @@ void setup() {
   pinMode(LORA_M0_PIN, OUTPUT);
   pinMode(LORA_M1_PIN, OUTPUT);
   pinMode(LORA_AUX_PIN, INPUT);
-  digitalWrite(LORA_M0_PIN, LOW); // Normal Mode
-  digitalWrite(LORA_M1_PIN, LOW); // Normal Mode
   
-  // Initialize LoRa
-  loraSerial.begin(9600, SERIAL_8N1, LORA_RX_PIN, LORA_TX_PIN);
-  Serial.println("LoRa Initialized");
+  // 1. Put LoRa in Sleep Mode (M0=1, M1=1) to ignore ESP32 boot garbage
+  digitalWrite(LORA_M0_PIN, HIGH);
+  digitalWrite(LORA_M1_PIN, HIGH);
+  delay(100);
 
-  // Initialize GPS
-  gpsSerial.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
-  Serial.println("GPS Serial Initialized");
+  loraSerial.begin(9600, SERIAL_8N1, LORA_RX_PIN, LORA_TX_PIN);
+
+  // 2. Wake up LoRa (Normal Mode)
+  digitalWrite(LORA_M0_PIN, LOW);
+  digitalWrite(LORA_M1_PIN, LOW);
+  delay(100);
+  
+  Serial.println("LoRa Initialized (Normal Mode)");
 
   // Initialize OLED
   display.init();
@@ -76,65 +80,46 @@ void setup() {
   display.clear();
   display.drawString(0, 0, "Starting...");
   display.display();
+  delay(1000); // Allow LoRa module to stabilize
+
+  // GPS DISABLED FOR PING-PONG TEST
+  // gpsSerial.begin(9600, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
 }
 
+String lastAck = "None";
+
 void loop() {
-  // 1. Read data from GPS
-  while (gpsSerial.available() > 0) {
-    char c = gpsSerial.read();
-    gps.encode(c);
+  // 1. Listen for ACK from Receiver
+  if (loraSerial.available()) {
+    String incoming = loraSerial.readStringUntil('\n');
+    incoming.trim();
+    if (incoming.length() > 0) {
+        Serial.println("RX: " + incoming);
+        if (incoming.startsWith("ACK")) {
+            lastAck = "Received!";
+            digitalWrite(LED_PIN, HIGH); delay(50); digitalWrite(LED_PIN, LOW);
+        }
+    }
   }
 
-  // 2. Send data via LoRa every 1 second
+  // 2. Send SIMULATED data via LoRa every 2 seconds
   static unsigned long lastSend = 0;
-  if (millis() - lastSend > 1000) {
+  if (millis() - lastSend > 2000) {
     lastSend = millis();
 
-    String msg = "";
-    static double lastLat = 0.0;
-    static double lastLng = 0.0;
+    // SIMULATED GPS DATA (Tel Aviv area)
+    // Format: LIVE,lat,lng,time
+    String msg = "LIVE,32.085300,34.781800,12:00";
     
-    // Check if we have a valid location fix
-    if (gps.location.isValid()) {
-      digitalWrite(LED_PIN, !digitalRead(LED_PIN)); // Blink LED
-      
-      lastLat = gps.location.lat();
-      lastLng = gps.location.lng();
-
-      msg += "LIVE,";
-      msg += String(lastLat, 6) + ",";
-      msg += String(lastLng, 6) + ",";
-      
-      String hour = (gps.time.hour() < 10) ? "0" + String(gps.time.hour()) : String(gps.time.hour());
-      String minute = (gps.time.minute() < 10) ? "0" + String(gps.time.minute()) : String(gps.time.minute());
-      msg += hour + ":" + minute;
-      
-    } else if (lastLat != 0.0) {
-      // Signal lost, but we have a previous location
-      digitalWrite(LED_PIN, LOW); 
-      msg += "LAST,"; // Mark as 'LAST' known instead of LIVE or WAITING
-      msg += String(lastLat, 6) + ",";
-      msg += String(lastLng, 6) + ",";
-      msg += "Lost Signal";
-    } else {
-      // No fix yet since power on
-      digitalWrite(LED_PIN, LOW); // LED Off
-      msg = "WAITING,0.0,0.0,Sats:" + String(gps.satellites.value());
-    }
+    // Blink LED
+    digitalWrite(LED_PIN, HIGH); delay(50); digitalWrite(LED_PIN, LOW);
 
     // Update OLED
     display.clear();
     display.setTextAlignment(TEXT_ALIGN_LEFT);
-    display.drawString(0, 0, "TX Status:");
-    
-    if (gps.location.isValid()) {
-        display.drawString(0, 15, "GPS: Fix");
-        display.drawString(0, 30, "Lat: " + String(gps.location.lat(), 4));
-        display.drawString(0, 45, "Lng: " + String(gps.location.lng(), 4));
-    } else {
-        display.drawString(0, 15, "GPS: Search");
-        display.drawString(0, 30, "Sats: " + String(gps.satellites.value()));
-    }
+    display.drawString(0, 0, "TEST MODE");
+    display.drawString(0, 15, "Sending: LIVE...");
+    display.drawString(0, 30, "ACK: " + lastAck);
     display.display();
 
     // Wait for LoRa module to be ready (AUX high)
@@ -145,14 +130,12 @@ void loop() {
         break;
       }
     }
+    delay(50); // Wait for module to stabilize after AUX high
 
     // Send to LoRa
+    while (loraSerial.available()) loraSerial.read(); // Clear buffer before sending
     loraSerial.println(msg);
     Serial.print("Sent: ");
     Serial.println(msg);
-    
-    if (millis() > 5000 && gps.charsProcessed() < 10) {
-      Serial.println("WARNING: No GPS data received: Check wiring (TX<->RX)!");
-    }
   }
 }

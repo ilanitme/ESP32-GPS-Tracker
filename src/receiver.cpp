@@ -1,5 +1,3 @@
-#include <WiFi.h>
-#include <WebServer.h>
 #include <SPI.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
@@ -9,20 +7,21 @@
 // --- Pin Definitions from Netlist ---
 
 // LCD Screen (ST7789)
-// Using Software SPI. Note that pin functions are shared on the PCB.
+// Using Hardware SPI. GPS module is NOT connected to Receiver.
 // Netlist U <--> LCD
-#define TFT_SCLK 10 // U.IO10 <--> LCD.SCL/GPS.TX
-#define TFT_MOSI 7  // U.IO7  <--> LCD.SDA/GPS.RX
+#define TFT_SCLK 10 // U.IO10 <--> LCD.SCL
+#define TFT_MOSI 7  // U.IO7  <--> LCD.SDA
 #define TFT_RST  4  // U.IO4  <--> LCD.RST/LED
 #define TFT_DC   5  // U.IO5  <--> LCD.DC/OLED.SDA
 #define TFT_CS   6  // U.IO6  <--> LCD.CS/OLED.SCL
 #define TFT_BL   0  // U.IO0  <--> LCD.BL
+#define TFT_MISO 9  // Dummy MISO (Pin 9/BOOT) to satisfy ESP32-C3 SPI requirements
 
 // LoRa Module (EBYTE E220)
 // Netlist U <--> LORA
 // IMPORTANT: Pins changed to avoid conflict with USB Serial on ESP32-C3
-#define LORA_RX_PIN 21  // U.RX <--> LORA.TX
-#define LORA_TX_PIN 20  // U.TX <--> LORA.RX
+#define LORA_RX_PIN 20  // U.RX <--> LORA.TX
+#define LORA_TX_PIN 21  // U.TX <--> LORA.RX
 #define LORA_M0_PIN 3  // U.IO3 <--> LORA.M0
 #define LORA_M1_PIN 1  // U.IO1 <--> LORA.M1
 #define LORA_AUX_PIN 2 // U.IO2 <--> LORA.AUX (Defined but not used in receiver)
@@ -30,18 +29,13 @@ HardwareSerial loraSerial(1);
 
 // --- Dynamic Objects ---
 Adafruit_ST7789 *tft = nullptr;
-IPAddress localIP;
-
-// --- Web Server ---
-WebServer server(80);
-const char* ssid = "LoRa_Tracker";
-const char* password = "";
 
 // --- Global State ---
-String gpsStatus = "WAITING";
+String gpsStatus = "WAITING"; // Status of the REMOTE GPS (on transmitter)
 String lat = "0.0";
 String lng = "0.0";
 String gpsTime = "--:--";
+unsigned long lastPacketTime = 0;
 
 // Helper to parse CSV data
 String getValue(String data, char separator, int index) {
@@ -58,44 +52,27 @@ String getValue(String data, char separator, int index) {
     return found > index ? data.substring(strIndex[0], strIndex[1]) : "";
 }
 
-// HTML Page
-void handleRoot() {
-    String html = "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1.0'>";
-    html += "<meta http-equiv='refresh' content='2'>";
-    html += "</head><body style='background:#000; color:#fff; text-align:center; font-family:sans-serif;'>";
-    html += "<h1>Receiver</h1><h3>" + gpsStatus + "</h3>";
-    html += "<p>Lat: " + lat + "<br>Lng: " + lng + "</p>";
-    html += "<p>Time: " + gpsTime + "</p>";
-    if (lat != "0.0") {
-        html += "<a href='https://www.google.com/maps/search/?api=1&query=" + lat + "," + lng + "' target='_blank' style='color:#0ff; font-size:24px; text-decoration:none; border:2px solid #0ff; padding:10px; border-radius:10px; display:inline-block;'>OPEN MAP</a>";
-    }
-    html += "</body></html>";
-    server.send(200, "text/html", html);
-}
-
 void updateScreen(); // Forward declaration
 
 void setup() {
   // 1. Initialize Serial first
+  delay(1000); // Wait for power to stabilize
   Serial.begin(115200);
   while(!Serial); // Wait for Serial monitor to connect
   Serial.println("--- Booting Receiver ---");
 
   // --- Configure LoRa Mode Pins ---
-  pinMode(LORA_M0_PIN, OUTPUT);
-  pinMode(LORA_M1_PIN, OUTPUT);
-  pinMode(LORA_AUX_PIN, INPUT); // AUX pin is input
-  digitalWrite(LORA_M0_PIN, LOW); // Normal Mode
-  digitalWrite(LORA_M1_PIN, LOW); // Normal Mode
+  // 2. Initialize Screen Object dynamically
+  // Use Hardware SPI to avoid bit-banging issues and improve performance
+  SPI.begin(TFT_SCLK, TFT_MISO, TFT_MOSI, -1); // SCLK, MISO, MOSI, SS
+  tft = new Adafruit_ST7789(&SPI, TFT_CS, TFT_DC, TFT_RST);
+  tft->setSPISpeed(4000000); // Lower SPI speed to 4MHz to reduce noise/interference
 
+  // --- Screen Init ---
   // --- Configure Backlight ---
   pinMode(TFT_BL, OUTPUT);
   digitalWrite(TFT_BL, HIGH); // Turn Backlight ON
 
-  // 2. Initialize Screen Object dynamically
-  tft = new Adafruit_ST7789(TFT_CS, TFT_DC, TFT_MOSI, TFT_SCLK, TFT_RST);
-
-  // --- Screen Init ---
   // Manual Reset
   pinMode(TFT_RST, OUTPUT);
   digitalWrite(TFT_RST, HIGH); delay(50);
@@ -121,42 +98,57 @@ void setup() {
   tft->fillScreen(ST77XX_BLACK);
   
   // --- LoRa ---
-  loraSerial.begin(9600, SERIAL_8N1, LORA_RX_PIN, LORA_TX_PIN);
+  // Initialize LoRa LAST to ensure SPI init didn't mess up the UART pins/clocks
+  // MATCHING lora_pong.cpp CONFIGURATION EXACTLY:
+  pinMode(LORA_M0_PIN, OUTPUT);
+  pinMode(LORA_M1_PIN, OUTPUT);
+  pinMode(LORA_AUX_PIN, INPUT);
+  
+  // 1. Put LoRa in Sleep Mode (M0=1, M1=1) to ignore ESP32 boot garbage
+  digitalWrite(LORA_M0_PIN, HIGH); 
+  digitalWrite(LORA_M1_PIN, HIGH);
+  delay(100);
 
-  // --- WiFi ---
-  WiFi.softAP(ssid, password);
-  localIP = WiFi.softAPIP();
+  loraSerial.begin(9600, SERIAL_8N1, LORA_RX_PIN, LORA_TX_PIN);
+  while (loraSerial.available()) loraSerial.read(); // Clear any startup garbage
+
+  // 2. Wake up LoRa (Normal Mode)
+  digitalWrite(LORA_M0_PIN, LOW);
+  digitalWrite(LORA_M1_PIN, LOW);
+  delay(100);
+
+  Serial.println("LoRa Initialized (Normal Mode)");
   
   // Show Connection Info
   tft->setCursor(10, 10);
   tft->setTextColor(ST77XX_CYAN);
   tft->setTextSize(2);
   tft->println("Waiting for Signal...");
-  
-  tft->setCursor(10, 200);
-  tft->setTextSize(1);
-  tft->setTextColor(ST77XX_WHITE);
-  tft->print("WiFi: "); tft->print(ssid);
-  tft->print("  IP: "); tft->println(localIP);
-  
-  server.on("/", handleRoot);
-  server.begin();
+  lastPacketTime = millis();
 }
 
 void loop() {
-  server.handleClient();
-
   if (loraSerial.available()) {
+    // Read line-by-line but print raw for debugging
     String incoming = loraSerial.readStringUntil('\n');
-    incoming.trim();
     if (incoming.length() > 0) {
-      Serial.println("LoRa: " + incoming);
-      if (incoming.indexOf(',') > 0) {
-        gpsStatus = getValue(incoming, ',', 0);
-        lat = getValue(incoming, ',', 1);
-        lng = getValue(incoming, ',', 2);
-        gpsTime = getValue(incoming, ',', 3);
-        updateScreen();
+      incoming.trim();
+      Serial.println("RX: " + incoming); // Print exactly what we got
+      lastPacketTime = millis();
+      
+      // Parse if it looks like our data (contains commas)
+      // STRICTER CHECK: Must start with known status to avoid garbage updates
+      if (incoming.indexOf(',') > 0 && (incoming.startsWith("WAITING") || incoming.startsWith("LIVE"))) {
+          gpsStatus = getValue(incoming, ',', 0);
+          lat = getValue(incoming, ',', 1);
+          lng = getValue(incoming, ',', 2);
+          gpsTime = getValue(incoming, ',', 3);
+          updateScreen();
+          Serial.println(">> Screen Updated");
+          
+          // SEND ACK BACK TO TRANSMITTER
+          loraSerial.println("ACK");
+          Serial.println(">> Sent ACK");
       }
     }
   }
@@ -165,8 +157,36 @@ void loop() {
   static unsigned long lastHeartbeat = 0;
   if (millis() - lastHeartbeat > 1000) {
     lastHeartbeat = millis();
-    Serial.print(".");
+    // Only print if we are NOT receiving, to reduce clutter
+    if (loraSerial.available() == 0) {
+       Serial.printf("[AUX:%d] Bytes: 0 (Waiting...)\n", digitalRead(LORA_AUX_PIN));
+    }
   }
+  
+  // Monitor AUX pin for activity (Low = Receiving/Transmitting)
+  if (digitalRead(LORA_AUX_PIN) == LOW) {
+    Serial.println(">> AUX LOW (Activity Detected)");
+  }
+
+  // Check for timeout
+  static bool timeoutShown = false;
+  if (millis() - lastPacketTime > 5000) {
+      if (!timeoutShown) {
+          tft->setCursor(0, 200);
+          tft->setTextSize(2);
+          tft->setTextColor(ST77XX_RED, ST77XX_BLACK);
+          tft->print("NO SIGNAL!      ");
+          timeoutShown = true;
+      }
+  } else if (timeoutShown) {
+      // Clear the warning if signal returns
+      tft->setCursor(0, 200);
+      tft->setTextColor(ST77XX_BLACK, ST77XX_BLACK);
+      tft->print("NO SIGNAL!      ");
+      timeoutShown = false;
+  }
+  
+  delay(5); 
 }
 
 void drawQrCode(String lat, String lng) {
@@ -176,7 +196,7 @@ void drawQrCode(String lat, String lng) {
     
     // QR Code Constants
     const int QR_VERSION = 3; // Version 3 holds enough data for the URL
-    const int QR_SCALE = 5;   // Size of each "pixel" in the QR code
+    const int QR_SCALE = 3;   // Size of each "pixel" in the QR code
     
     // Create the QR code
     QRCode qrcode;
@@ -215,12 +235,6 @@ void updateScreen() {
 
   if (firstRun || isLive != wasLive) {
       tft->fillScreen(ST77XX_BLACK);
-      // Redraw WiFi info since we cleared screen
-      tft->setCursor(10, 200);
-      tft->setTextSize(1);
-      tft->setTextColor(ST77XX_WHITE);
-      tft->print("WiFi: "); tft->print(ssid);
-      tft->print("  IP: "); tft->println(localIP);
       firstRun = false;
   }
   wasLive = isLive;
