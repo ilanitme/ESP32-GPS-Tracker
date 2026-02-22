@@ -4,6 +4,7 @@
 #include <HardwareSerial.h>
 #include <qrcode.h>
 #include <WiFi.h>
+#include <WebServer.h>
 
 // --- Pin Definitions from Netlist ---
 
@@ -48,6 +49,9 @@ const char* ap_pass  = "12345678";
 String netStatus = "Net: Connecting...";
 String netIP = "";
 
+// Web Server
+WebServer server(80);
+
 // Helper to parse CSV data
 String getValue(String data, char separator, int index) {
     int found = 0;
@@ -61,6 +65,42 @@ String getValue(String data, char separator, int index) {
         }
     }
     return found > index ? data.substring(strIndex[0], strIndex[1]) : "";
+}
+
+// Web Server Handler
+void handleRoot() {
+  String html = "<!DOCTYPE html><html><head><title>GPS Tracker</title>";
+  html += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+  html += "<meta http-equiv=\"refresh\" content=\"5\">"; // Auto-refresh every 5s
+  html += "<style>";
+  html += "body { font-family: Helvetica, Arial, sans-serif; text-align: center; background-color: #121212; color: #ffffff; margin: 0; padding: 20px; }";
+  html += "h1 { color: #03dac6; }";
+  html += ".card { background-color: #1e1e1e; padding: 20px; margin: 20px auto; max-width: 400px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.5); }";
+  html += ".label { color: #bbbbbb; font-size: 0.9em; }";
+  html += ".value { font-size: 1.4em; font-weight: bold; color: #ffffff; margin-bottom: 15px; display: block; }";
+  html += ".btn { display: inline-block; padding: 12px 24px; background-color: #bb86fc; color: #000000; text-decoration: none; border-radius: 25px; font-weight: bold; margin-top: 10px; }";
+  html += ".status-live { color: #03dac6; } .status-wait { color: #cf6679; }";
+  html += "</style></head><body>";
+  
+  html += "<h1>GPS Receiver</h1>";
+  
+  html += "<div class=\"card\">";
+  String statusColor = gpsStatus.startsWith("LIVE") ? "status-live" : "status-wait";
+  html += "<span class=\"label\">STATUS</span><span class=\"value " + statusColor + "\">" + gpsStatus + "</span>";
+  html += "<span class=\"label\">LAST UPDATE</span><span class=\"value\">" + gpsTime + "</span>";
+  
+  if (lat != "0.0" && lng != "0.0") {
+      html += "<span class=\"label\">LATITUDE</span><span class=\"value\">" + lat + "</span>";
+      html += "<span class=\"label\">LONGITUDE</span><span class=\"value\">" + lng + "</span>";
+      html += "<a class=\"btn\" href=\"https://www.google.com/maps/search/?api=1&query=" + lat + "," + lng + "\" target=\"_blank\">OPEN MAP</a>";
+  } else {
+      html += "<p>Waiting for GPS data...</p>";
+  }
+  html += "</div>";
+  
+  html += "</body></html>";
+  
+  server.send(200, "text/html", html);
 }
 
 void updateScreen(); // Forward declaration
@@ -95,6 +135,11 @@ void setup() {
       netStatus = "AP: " + String(ap_ssid);
       netIP = WiFi.softAPIP().toString();
   }
+
+  // Start Web Server
+  server.on("/", handleRoot);
+  server.begin();
+  Serial.println("HTTP server started");
 
   // --- Configure LoRa Mode Pins ---
   // 2. Initialize Screen Object dynamically
@@ -170,6 +215,8 @@ void setup() {
 }
 
 void loop() {
+  server.handleClient(); // Handle incoming web requests
+
   if (loraSerial.available()) {
     // Read line-by-line but print raw for debugging
     String incoming = loraSerial.readStringUntil('\n');
