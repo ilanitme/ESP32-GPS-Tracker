@@ -109,7 +109,11 @@ void setup() {
   // 1. Initialize Serial first
   delay(1000); // Wait for power to stabilize
   Serial.begin(115200);
-  while(!Serial); // Wait for Serial monitor to connect
+  
+  // Wait a moment for Serial, but timeout so we run on battery
+  unsigned long serialWait = millis();
+  while(!Serial && (millis() - serialWait < 2000));
+  
   Serial.println("--- Booting Receiver ---");
 
   // --- WiFi Init ---
